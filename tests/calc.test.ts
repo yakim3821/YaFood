@@ -23,6 +23,7 @@ const baseProduct = (overrides: Partial<Product> = {}): Product => ({
   unit: 'piece',
   unitWeight: 90,
   unitLabel: 'пачка',
+  tags: [],
   createdAt: '',
   updatedAt: '',
   ...overrides,

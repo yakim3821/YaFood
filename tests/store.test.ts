@@ -15,6 +15,7 @@ const noodleInput: ProductInput = {
   unit: 'piece',
   unitWeight: 90,
   unitLabel: 'пачка',
+  tags: [],
 };
 
 const saltInput: ProductInput = {
@@ -28,6 +29,7 @@ const saltInput: ProductInput = {
   unit: 'gram',
   unitWeight: 1,
   unitLabel: '',
+  tags: [],
 };
 
 function setup() {
@@ -48,6 +50,14 @@ test('CRUD продуктов', () => {
   assert.equal(store.deleteProduct(noodles.id), true);
   assert.equal(store.deleteProduct(noodles.id), false);
   assert.equal(store.listProducts().length, 1);
+  store.close();
+});
+
+test('теги продукта сохраняются и обновляются', () => {
+  const { store, noodles } = setup();
+  const updated = store.updateProduct(noodles.id, { ...noodleInput, tags: ['быстро', 'ужин'] });
+  assert.deepEqual(updated?.tags, ['быстро', 'ужин']);
+  assert.deepEqual(store.getProduct(noodles.id)?.tags, ['быстро', 'ужин']);
   store.close();
 });
 
@@ -169,6 +179,29 @@ test('фиксация: нулевой остаток удаляется, чуж
   assert.deepEqual(store.listInventory(next), [
     { productId: salt.id, date: next, quantity: 100 },
   ]);
+  store.close();
+});
+
+test('зафиксированный рацион можно изменить с корректировкой остатков', () => {
+  const { store, noodles, salt } = setup();
+  const date = '2026-12-17';
+  const next = '2026-12-18';
+  store.saveInventory(date, [{ productId: noodles.id, quantity: 5 }, { productId: salt.id, quantity: 10 }]);
+  const ration = store.saveRation(date, [{ productId: noodles.id, quantity: 2 }]);
+  store.confirmRation(ration.id);
+
+  // Добавленная порция списывается, удалённая возвращается в остатки сегодняшнего и следующего дня.
+  const updated = store.updateConfirmedRation(ration.id, [
+    { productId: noodles.id, quantity: 3 },
+    { productId: salt.id, quantity: 4 },
+  ]);
+  assert.deepEqual(updated.items, [{ productId: noodles.id, quantity: 3 }, { productId: salt.id, quantity: 4 }]);
+  assert.deepEqual(Object.fromEntries(store.listInventory(date).map((item) => [item.productId, item.quantity])), {
+    [noodles.id]: 2, [salt.id]: 6,
+  });
+  assert.deepEqual(Object.fromEntries(store.listInventory(next).map((item) => [item.productId, item.quantity])), {
+    [noodles.id]: 2, [salt.id]: 6,
+  });
   store.close();
 });
 

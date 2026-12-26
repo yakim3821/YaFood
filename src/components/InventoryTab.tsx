@@ -14,6 +14,7 @@ import {
 } from '../format';
 import { DatePicker } from './DatePicker';
 import { Icon } from './Icon';
+import { emptyProductFilter, filterProducts, ProductFilters, type ProductFilterValue } from './ProductFilters';
 import type { ToastKind } from './Toast';
 
 interface InventoryTabProps {
@@ -49,6 +50,7 @@ export function InventoryTab({
   const [copying, setCopying] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<ProductFilterValue>(emptyProductFilter);
 
   useEffect(() => {
     let cancelled = false;
@@ -78,14 +80,8 @@ export function InventoryTab({
   }, [date, notify]);
 
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return products;
-    return products.filter(
-      (product) =>
-        product.name.toLowerCase().includes(needle) ||
-        product.description.toLowerCase().includes(needle),
-    );
-  }, [products, query]);
+    return filterProducts(products, query, filter);
+  }, [products, query, filter]);
 
   const hasInvalid = useMemo(
     () => products.some((product) => isInvalidInput(quantities[product.id] ?? '')),
@@ -231,6 +227,7 @@ export function InventoryTab({
                 </button>
               )}
             </div>
+            <ProductFilters products={products} value={filter} onChange={setFilter} />
 
             <div className="inventory-actions">
               <button
@@ -282,7 +279,7 @@ export function InventoryTab({
               </div>
               <h2>Ничего не найдено</h2>
               <p>В списке продуктов нет совпадений с запросом.</p>
-              <button type="button" className="btn btn-secondary" onClick={() => setQuery('')}>
+              <button type="button" className="btn btn-secondary" onClick={() => { setQuery(''); setFilter(emptyProductFilter); }}>
                 Сбросить поиск
               </button>
             </div>

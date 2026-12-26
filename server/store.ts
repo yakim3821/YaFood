@@ -29,6 +29,7 @@ function mapProduct(row: Row): Product {
     unit: String(row.unit) as Product['unit'],
     unitWeight: Number(row.unit_weight),
     unitLabel: String(row.unit_label),
+    tags: JSON.parse(String(row.tags ?? '[]')) as string[],
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -64,6 +65,7 @@ export class Store {
         unit TEXT NOT NULL DEFAULT 'gram',
         unit_weight REAL NOT NULL DEFAULT 1,
         unit_label TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -93,6 +95,11 @@ export class Store {
 
       CREATE INDEX IF NOT EXISTS idx_inventory_date ON inventory(date);
     `);
+    // Миграция баз, созданных до появления тегов.
+    const columns = this.db.prepare('PRAGMA table_info(products)').all() as Row[];
+    if (!columns.some((column) => column.name === 'tags')) {
+      this.db.exec("ALTER TABLE products ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
+    }
   }
 
   close(): void {
@@ -156,8 +163,8 @@ export class Store {
     const result = this.db
       .prepare(`
         INSERT INTO products
-          (name, description, calories, protein, fat, carbs, liquid, unit, unit_weight, unit_label, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (name, description, calories, protein, fat, carbs, liquid, unit, unit_weight, unit_label, tags, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         input.name,
@@ -170,6 +177,7 @@ export class Store {
         input.unit,
         input.unitWeight,
         input.unitLabel,
+        JSON.stringify(input.tags),
         now,
         now,
       );
@@ -182,7 +190,7 @@ export class Store {
       .prepare(`
         UPDATE products SET
           name = ?, description = ?, calories = ?, protein = ?, fat = ?, carbs = ?,
-          liquid = ?, unit = ?, unit_weight = ?, unit_label = ?, updated_at = ?
+          liquid = ?, unit = ?, unit_weight = ?, unit_label = ?, tags = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
@@ -196,6 +204,7 @@ export class Store {
         input.unit,
         input.unitWeight,
         input.unitLabel,
+        JSON.stringify(input.tags),
         now,
         id,
       );
@@ -374,6 +383,55 @@ export class Store {
         .run(now, now, id);
 
       return { ration: this.getRation(id)!, nextDate };
+    });
+  }
+
+  /** Изменяет уже зафиксированный рацион и сразу корректирует остатки. */
+  updateConfirmedRation(id: number, items: RationItem[]): Ration {
+    return this.transaction(() => {
+      const row = this.rationRow(id);
+      if (!row) throw new ApiError(404, 'Рацион не найден');
+      if (String(row.status) !== 'confirmed') {
+        throw new ApiError(409, 'Можно изменять только зафиксированный рацион');
+      }
+      this.assertProductsExist(items);
+
+      const date = String(row.date);
+      const nextDate = addDays(date, 1);
+      const previous = new Map(this.rationItems(id).map((item) => [item.productId, item.quantity]));
+      const next = new Map(items.filter((item) => item.quantity > EPSILON).map((item) => [item.productId, item.quantity]));
+      const currentStock = new Map(this.listInventory(date).map((item) => [item.productId, item.quantity]));
+
+      for (const [productId, quantity] of next) {
+        const added = quantity - (previous.get(productId) ?? 0);
+        if (added > EPSILON && added > (currentStock.get(productId) ?? 0) + EPSILON) {
+          const product = this.productRow(productId);
+          throw new ApiError(409, `Недостаточно продукта «${product ? mapProduct(product).name : productId}» в хранилище на ${date}`);
+        }
+      }
+
+      const allIds = new Set([...previous.keys(), ...next.keys()]);
+      const upsertInventory = this.db.prepare(`
+        INSERT INTO inventory (product_id, date, quantity) VALUES (?, ?, ?)
+        ON CONFLICT(product_id, date) DO UPDATE SET quantity = excluded.quantity
+      `);
+      const deleteInventory = this.db.prepare('DELETE FROM inventory WHERE product_id = ? AND date = ?');
+      for (const productId of allIds) {
+        const delta = (next.get(productId) ?? 0) - (previous.get(productId) ?? 0);
+        if (Math.abs(delta) <= EPSILON) continue;
+        for (const inventoryDate of [date, nextDate]) {
+          const existing = (this.db.prepare('SELECT quantity FROM inventory WHERE product_id = ? AND date = ?').get(productId, inventoryDate) as Row | undefined);
+          const quantity = Number(existing?.quantity ?? 0) - delta;
+          if (quantity > EPSILON) upsertInventory.run(productId, inventoryDate, quantity);
+          else deleteInventory.run(productId, inventoryDate);
+        }
+      }
+
+      this.db.prepare('DELETE FROM ration_items WHERE ration_id = ?').run(id);
+      const insert = this.db.prepare('INSERT INTO ration_items (ration_id, product_id, quantity) VALUES (?, ?, ?)');
+      for (const item of items) if (item.quantity > EPSILON) insert.run(id, item.productId, item.quantity);
+      this.db.prepare('UPDATE rations SET updated_at = ? WHERE id = ?').run(timestamp(), id);
+      return this.getRation(id)!;
     });
   }
 }

@@ -74,6 +74,11 @@ app.post('/api/rations/:id/confirm', (req, res) => {
   res.json(store.confirmRation(integerParam(req.params.id, 'id рациона')));
 });
 
+app.put('/api/rations/:id/confirmed', (req, res) => {
+  const { items } = parseRationInput(req.body);
+  res.json(store.updateConfirmedRation(integerParam(req.params.id, 'id рациона'), items));
+});
+
 const distDir = fileURLToPath(new URL('../dist', import.meta.url));
 if (existsSync(distDir)) {
   app.use(express.static(distDir));

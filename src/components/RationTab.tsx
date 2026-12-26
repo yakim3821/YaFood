@@ -20,6 +20,7 @@ import {
 } from '../format';
 import { DatePicker } from './DatePicker';
 import { Icon } from './Icon';
+import { emptyProductFilter, filterProducts, ProductFilters, type ProductFilterValue } from './ProductFilters';
 import type { ToastKind } from './Toast';
 
 const GOAL_STORAGE_KEY = 'yafood:calorieGoal';
@@ -110,12 +111,16 @@ export function RationTab({
   const [confirming, setConfirming] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [goalRaw, setGoalRaw] = useState(readGoal);
+  const [filter, setFilter] = useState<ProductFilterValue>(emptyProductFilter);
+  const [editingConfirmed, setEditingConfirmed] = useState(false);
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
     setDirty(false);
+    setEditingConfirmed(false);
     setEaten(readEaten(date));
 
     Promise.all([api.getInventory(date), api.getRation(date)])
@@ -146,9 +151,10 @@ export function RationTab({
   const byId = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
 
   const isConfirmed = ration?.status === 'confirmed';
+  const canEdit = !isConfirmed || editingConfirmed;
   const nextDate = addDays(date, 1);
 
-  const rows = useMemo<RationRow[]>(() => {
+  const allRows = useMemo<RationRow[]>(() => {
     const list: RationRow[] = [];
     const seen = new Set<number>();
 
@@ -168,15 +174,21 @@ export function RationTab({
     }
 
     return list
-      .filter((row) => !isConfirmed || amountOf(amounts[row.product.id]) > EPSILON)
+      .filter((row) => canEdit || amountOf(amounts[row.product.id]) > EPSILON)
       .sort((a, b) => a.product.name.localeCompare(b.product.name, 'ru'));
-  }, [inventory, ration, byId, isConfirmed, amounts]);
+  }, [inventory, ration, byId, canEdit, amounts]);
+
+  const rows = useMemo(
+    () => filterProducts(allRows.map((row) => row.product), query, filter)
+      .map((product) => allRows.find((row) => row.product.id === product.id)!),
+    [allRows, query, filter],
+  );
 
   const rowErrors = useMemo(() => {
     const errors = new Map<number, string>();
-    if (isConfirmed) return errors;
+    if (!canEdit) return errors;
 
-    for (const { product, available } of rows) {
+    for (const { product, available } of allRows) {
       const raw = amounts[product.id] ?? '';
       if (!raw.trim()) continue;
       const value = parseNumberInput(raw);
@@ -184,22 +196,24 @@ export function RationTab({
         errors.set(product.id, 'Введите число');
       } else if (value < 0) {
         errors.set(product.id, 'Количество не может быть отрицательным');
-      } else if (value > available + EPSILON) {
-        errors.set(product.id, `Доступно только ${formatQuantity(product, available)}`);
+      } else {
+        const alreadyEaten = ration?.items.find((item) => item.productId === product.id)?.quantity ?? 0;
+        const editableAvailable = isConfirmed ? available + alreadyEaten : available;
+        if (value > editableAvailable + EPSILON) errors.set(product.id, `Доступно только ${formatQuantity(product, editableAvailable)}`);
       }
     }
     return errors;
-  }, [rows, amounts, isConfirmed]);
+  }, [allRows, amounts, canEdit, isConfirmed, ration]);
 
   const hasErrors = rowErrors.size > 0;
 
   const items = useMemo<RationItem[]>(
     () =>
-      rows.flatMap(({ product }) => {
+      allRows.flatMap(({ product }) => {
         const quantity = amountOf(amounts[product.id]);
         return quantity > 0 ? [{ productId: product.id, quantity }] : [];
       }),
-    [rows, amounts],
+    [allRows, amounts],
   );
 
   const totals = useMemo(() => sumNutrition(items, byId), [items, byId]);
@@ -275,6 +289,21 @@ export function RationTab({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleConfirmedSave = async () => {
+    if (!ration || hasErrors) return;
+    setSaving(true);
+    try {
+      const saved = await api.updateConfirmedRation(ration.id, date, items);
+      setRation(saved);
+      setDirty(false);
+      setEditingConfirmed(false);
+      setInventory(await api.getInventory(date));
+      notify('Изменения в зафиксированном рационе сохранены; остатки обновлены');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Не удалось изменить зафиксированный рацион', 'error');
+    } finally { setSaving(false); }
   };
 
   const handleConfirm = async () => {
@@ -388,7 +417,7 @@ export function RationTab({
                 <thead>
                   <tr>
                     <th>Продукт</th>
-                    <th>{isConfirmed ? 'Съедено' : 'Порция в рационе'}</th>
+                    <th>{isConfirmed && !editingConfirmed ? 'Съедено' : 'Порция в рационе'}</th>
                     <th>КБЖУ</th>
                   </tr>
                 </thead>
@@ -443,7 +472,7 @@ export function RationTab({
                               min="0"
                               max={isConfirmed ? undefined : available}
                               value={raw}
-                              disabled={isConfirmed}
+                              disabled={!canEdit}
                               onChange={(event) => updateAmount(product.id, event.target.value)}
                               placeholder="0"
                               className={error ? 'input-error' : undefined}
@@ -583,7 +612,7 @@ export function RationTab({
               </div>
             </div>
 
-            {isConfirmed ? (
+            {isConfirmed && !editingConfirmed ? (
               <div className="confirmed-note">
                 <Icon name="lock" size={16} />
                 <span>
@@ -591,6 +620,14 @@ export function RationTab({
                   {ration?.confirmedAt ? ` в ${timeLabel(ration.confirmedAt)}` : ''}. Изменения
                   недоступны.
                 </span>
+              </div>
+            ) : isConfirmed ? (
+              <div className="summary-actions">
+                <span className="save-status save-status--dirty"><span className="status-dot" />Внесите нужные изменения и сохраните их</span>
+                <button type="button" className="btn btn-primary btn-block" onClick={handleConfirmedSave} disabled={saving || hasErrors}>
+                  <Icon name="save" size={17} />{saving ? 'Сохраняем…' : 'Сохранить изменения'}
+                </button>
+                <button type="button" className="btn btn-secondary btn-block" onClick={() => setReloadKey((key) => key + 1)} disabled={saving}>Отменить</button>
               </div>
             ) : (
               <div className="summary-actions">
@@ -657,6 +694,15 @@ export function RationTab({
 
       <DatePicker date={date} onChange={onDateChange} />
 
+      <div className="toolbar ration-filter-bar">
+        <div className="search-box">
+          <Icon name="search" size={18} />
+          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти продукт в рационе" aria-label="Поиск продуктов в рационе" />
+          {query && <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label="Очистить поиск"><Icon name="close" size={15} /></button>}
+        </div>
+        <ProductFilters products={products} value={filter} onChange={setFilter} />
+      </div>
+
       {products.length === 0 ? (
         <div className="card empty-state">
           <div className="empty-icon">
@@ -695,8 +741,12 @@ export function RationTab({
                 Открыть {shortDate(nextDate)}
                 <Icon name="chevron-right" size={16} />
               </button>
+              <button type="button" className="btn btn-primary" onClick={() => setEditingConfirmed(true)}>
+                <Icon name="edit" size={17} />Внести изменения
+              </button>
             </div>
           )}
+
 
           {renderEmptyOrContent()}
         </>

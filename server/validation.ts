@@ -38,6 +38,15 @@ function idField(source: Record<string, unknown>, key: string): number {
   return value;
 }
 
+function tagsField(source: Record<string, unknown>): string[] {
+  const raw = source.tags;
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.some((tag) => typeof tag !== 'string')) {
+    throw new ApiError(400, 'Поле «tags» должно быть массивом строк');
+  }
+  return [...new Set(raw.map((tag) => tag.trim()).filter(Boolean))];
+}
+
 export function parseDate(value: unknown): string {
   if (!isValidDateString(value)) {
     throw new ApiError(400, 'Ожидается дата в формате ГГГГ-ММ-ДД');
@@ -66,6 +75,7 @@ export function parseProductInput(body: unknown): ProductInput {
     unit,
     unitWeight: unit === 'piece' ? numberField(body, 'unitWeight', 100, 0.01) : 1,
     unitLabel: unit === 'piece' ? stringField(body, 'unitLabel', 'шт') : '',
+    tags: tagsField(body),
   };
 }
 

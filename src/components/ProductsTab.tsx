@@ -4,6 +4,7 @@ import { api } from '../api';
 import { formatKcal, formatMacro, formatNumber } from '../format';
 import { Icon } from './Icon';
 import { ProductFormDialog } from './ProductFormDialog';
+import { emptyProductFilter, filterProducts, ProductFilters, type ProductFilterValue } from './ProductFilters';
 import type { ToastKind } from './Toast';
 
 interface ProductsTabProps {
@@ -19,16 +20,11 @@ export function ProductsTab({ products, loading, reload, notify }: ProductsTabPr
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<DialogState>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [filter, setFilter] = useState<ProductFilterValue>(emptyProductFilter);
 
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return products;
-    return products.filter(
-      (product) =>
-        product.name.toLowerCase().includes(needle) ||
-        product.description.toLowerCase().includes(needle),
-    );
-  }, [products, query]);
+    return filterProducts(products, query, filter);
+  }, [products, query, filter]);
 
   const handleSaved = async (saved: Product) => {
     const wasEdit = dialog?.mode === 'edit';
@@ -122,6 +118,7 @@ export function ProductsTab({ products, loading, reload, notify }: ProductsTabPr
                 </button>
               )}
             </div>
+            <ProductFilters products={products} value={filter} onChange={setFilter} />
             <span className="toolbar-count">
               {query.trim() ? `Найдено: ${filtered.length} из ${products.length}` : `Всего продуктов: ${products.length}`}
             </span>
@@ -134,7 +131,7 @@ export function ProductsTab({ products, loading, reload, notify }: ProductsTabPr
               </div>
               <h2>Ничего не найдено</h2>
               <p>Попробуйте изменить запрос или очистите поиск.</p>
-              <button type="button" className="btn btn-secondary" onClick={() => setQuery('')}>
+              <button type="button" className="btn btn-secondary" onClick={() => { setQuery(''); setFilter(emptyProductFilter); }}>
                 Сбросить поиск
               </button>
             </div>
@@ -161,6 +158,7 @@ export function ProductsTab({ products, loading, reload, notify }: ProductsTabPr
                           {product.description && (
                             <div className="product-desc">{product.description}</div>
                           )}
+                          {product.tags.length > 0 && <div className="tag-list">{product.tags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div>}
                         </td>
                         <td>
                           <div className="kcal-line">

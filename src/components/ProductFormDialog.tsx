@@ -35,6 +35,7 @@ export function ProductFormDialog({ product, onClose, onSaved }: ProductFormDial
   const [unit, setUnit] = useState<MeasureUnit>(product?.unit ?? 'gram');
   const [unitWeight, setUnitWeight] = useState(toField(product?.unitWeight ?? 100));
   const [unitLabel, setUnitLabel] = useState(product?.unitLabel ?? '');
+  const [tags, setTags] = useState(product?.tags.join(', ') ?? '');
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +71,7 @@ export function ProductFormDialog({ product, onClose, onSaved }: ProductFormDial
         unit,
         unitWeight: unit === 'piece' ? weight : 1,
         unitLabel: unit === 'piece' ? unitLabel.trim() || 'шт' : '',
+        tags: [...new Set(tags.split(',').map((tag) => tag.trim()).filter(Boolean))],
       };
 
       setSaving(true);
@@ -273,6 +275,17 @@ export function ProductFormDialog({ product, onClose, onSaved }: ProductFormDial
             </p>
           </div>
 
+          <div className="form-section">
+            <div className="form-section-head">
+              <h3>Теги</h3>
+              <span className="form-section-note">для поиска и фильтрации</span>
+            </div>
+            <div className="field">
+              <label htmlFor="product-tags">Теги через запятую</label>
+              <input id="product-tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="завтрак, белок, перекус" />
+            </div>
+          </div>
+
           {error && (
             <div className="form-error" role="alert">
               <Icon name="alert" size={16} />
@@ -288,7 +301,7 @@ export function ProductFormDialog({ product, onClose, onSaved }: ProductFormDial
               {saving ? 'Сохраняем…' : isEdit ? 'Сохранить изменения' : 'Добавить продукт'}
             </button>
           </div>
-        </form>
+      </form>
       </div>
     </div>
   );

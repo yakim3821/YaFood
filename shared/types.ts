@@ -17,6 +17,8 @@ export interface Product {
   unitWeight: number;
   /** Подпись штуки: «пачка», «шт», «ложка» и т.п. */
   unitLabel: string;
+  /** Пользовательские метки для поиска и фильтрации. */
+  tags: string[];
   createdAt: string;
   updatedAt: string;
 }

@@ -80,4 +80,10 @@ export const api = {
     request<{ ration: Ration; nextDate: string }>(`/api/rations/${id}/confirm`, {
       method: 'POST',
     }),
+
+  updateConfirmedRation: (id: number, date: string, items: RationItem[]) =>
+    request<Ration>(`/api/rations/${id}/confirmed`, {
+      method: 'PUT',
+      body: JSON.stringify({ items, date }),
+    }),
 };
